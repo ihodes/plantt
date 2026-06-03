@@ -1,0 +1,1809 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>plantt</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/codemirror.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/addon/lint/lint.min.css">
+<link rel="stylesheet" href="https://edwardtufte.github.io/et-book/et-book.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
+<style>
+*, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { height: 100%; overflow: hidden; background: #fffff8; }
+body { font-family: "ET Book", Palatino, "Palatino Linotype", Georgia, serif;
+       color: #111; display: flex; flex-direction: column; }
+
+#chart-container { flex: 1; overflow: auto; padding: 0; }
+#chart-container svg { display: block; }
+
+/* Editor panel */
+#editor-panel { position: fixed; bottom: 0; left: 0; right: 0;
+  height: 0; background: #fcfcf4; border-top: 1px solid #ccc;
+  display: flex; flex-direction: column; transition: height 0.25s ease;
+  z-index: 100; }
+#editor-panel.open { height: 40vh; }
+
+#panel-resizer { height: 5px; cursor: ns-resize; background: transparent;
+  flex-shrink: 0; position: relative; }
+#panel-resizer::after { content: ''; position: absolute; left: 50%;
+  top: 1px; transform: translateX(-50%); width: 40px; height: 3px;
+  background: #ccc; border-radius: 2px; }
+#panel-resizer:hover::after { background: #999; }
+
+#panel-header { display: flex; align-items: center; justify-content: space-between;
+  padding: 4px 12px; background: #f4f1e8; border-bottom: 1px solid #ddd;
+  flex-shrink: 0; font-size: 13px; }
+#status-msg { color: #555; font-family: "SF Mono", Menlo, monospace; font-size: 12px; }
+#status-msg.error { color: #c0392b; }
+#close-btn { background: none; border: none; cursor: pointer; font-size: 16px;
+  color: #888; padding: 0 4px; line-height: 1; }
+#close-btn:hover { color: #333; }
+
+#editor-wrap { flex: 1; overflow: hidden; }
+
+/* CodeMirror overrides */
+.CodeMirror { height: 100%; font-family: "SF Mono", Menlo, Consolas, monospace;
+  font-size: 13px; line-height: 1.5; background: #fcfcf4; }
+.CodeMirror-gutters { background: #f4f1e8; border-right: 1px solid #e0ddd4; }
+.CodeMirror-linenumber { color: #aaa; }
+.cm-s-default .cm-string { color: #4a6e8a; }
+.cm-s-default .cm-number { color: #8b6c4a; }
+.cm-s-default .cm-atom { color: #8b6c4a; }
+.cm-s-default .cm-property { color: #333; }
+.CodeMirror-lint-marker-error { cursor: pointer; }
+
+/* Tooltip */
+#tooltip { position: fixed; z-index: 200; pointer-events: none;
+  background: #fffff8; border: 1px solid #ccc; border-radius: 3px;
+  padding: 8px 12px; max-width: 340px; font-size: 13px; line-height: 1.45;
+  color: #333; box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+  font-family: "ET Book", Palatino, Georgia, serif;
+  opacity: 0; transition: opacity 0.15s ease; }
+#tooltip.visible { opacity: 1; }
+#tooltip p { margin: 0 0 6px; }
+#tooltip p:last-child { margin-bottom: 0; }
+#tooltip strong { font-weight: 600; }
+#tooltip em { font-style: italic; }
+#tooltip code { font-family: "SF Mono", Menlo, monospace; font-size: 12px;
+  background: #f0ede4; padding: 1px 4px; border-radius: 2px; }
+#tooltip ul, #tooltip ol { margin: 4px 0 4px 18px; }
+#tooltip li { margin-bottom: 2px; }
+
+/* Compact / page mode — chart scaled to fit an 8.5in page width */
+body.compact-mode #chart-container { background: #e9e9e2; padding: 18px; }
+.compact-svg { box-shadow: 0 1px 8px rgba(0,0,0,0.18); }
+
+@media print {
+  #editor-panel, #panel-resizer { display: none !important; }
+  html, body { overflow: visible !important; height: auto !important; background: #fff !important; }
+  #chart-container { overflow: visible !important; padding: 0 !important; background: #fff !important; }
+  .compact-svg { width: 7.5in !important; height: auto !important; box-shadow: none !important; }
+  @page { size: letter portrait; margin: 0.4in; }
+}
+
+/* ─── Direct-manipulation editing ─────────────────────────────── */
+#chart-container svg rect[cursor] { touch-action: none; }
+
+/* Floating date label shown while dragging */
+#drag-tip {
+  position: fixed; z-index: 300; pointer-events: none; display: none;
+  background: #111; color: #fff; padding: 2px 7px; border-radius: 3px;
+  font-family: "SF Mono", Menlo, monospace; font-size: 12px;
+}
+
+/* Modal editor */
+#modal-overlay {
+  position: fixed; inset: 0; z-index: 400; background: rgba(40,40,36,0.35);
+  display: flex; align-items: center; justify-content: center;
+}
+#modal {
+  background: #fffff8; border: 1px solid #ccc; border-radius: 5px;
+  box-shadow: 0 8px 40px rgba(0,0,0,0.25); width: 440px; max-width: 92vw;
+  max-height: 88vh; overflow: auto; padding: 18px 20px;
+  font-family: "ET Book", Palatino, Georgia, serif; color: #111;
+}
+.modal-title { font-size: 18px; margin-bottom: 12px; }
+.modal-body { display: flex; flex-direction: column; gap: 10px; }
+.modal-field { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: #444; }
+.modal-field > span { font-size: 11px; color: #888; text-transform: uppercase; letter-spacing: 0.04em; }
+.modal-group { border: 1px solid #e0ddd4; border-radius: 4px; padding: 6px 10px 8px; }
+.modal-group legend { font-size: 11px; color: #888; text-transform: uppercase; letter-spacing: 0.04em; padding: 0 4px; }
+.modal-radio { display: flex; align-items: center; gap: 6px; font-size: 13px; margin: 4px 0; flex-wrap: wrap; }
+#modal input[type="text"], #modal input[type="url"], #modal input[type="date"],
+#modal input[type="number"], #modal select, #modal textarea {
+  font-family: "SF Mono", Menlo, monospace; font-size: 12px;
+  border: 1px solid #ccc; border-radius: 3px; padding: 4px 6px; background: #fff; color: #111;
+}
+#modal textarea { resize: vertical; width: 100%; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.modal-actions button {
+  font-family: "SF Mono", Menlo, monospace; font-size: 12px; cursor: pointer;
+  border: 1px solid #ccc; border-radius: 3px; padding: 5px 14px; background: #f4f1e8; color: #333;
+}
+.modal-actions button[data-act="save"] { background: #5f7488; color: #fff; border-color: #5f7488; }
+.modal-actions button:hover { filter: brightness(0.97); }
+
+/* Hide drag handles / modal when printing */
+@media print { #drag-tip, #modal-overlay { display: none !important; } }
+
+</style>
+</head>
+<body>
+
+<div id="chart-container"></div>
+<div id="tooltip"></div>
+
+<div id="editor-panel">
+  <div id="panel-resizer"></div>
+  <div id="panel-header">
+    <span id="status-msg">Valid JSON &#x2713;</span>
+    <label style="font-family:'SF Mono',Menlo,monospace;font-size:12px;color:#555;cursor:pointer;user-select:none;margin-right:8px">
+      <input type="checkbox" id="toggle-today" checked style="margin-right:4px;cursor:pointer;vertical-align:-1px">Today line
+    </label>
+    <label style="font-family:'SF Mono',Menlo,monospace;font-size:12px;color:#555;cursor:pointer;user-select:none;margin-right:8px">
+      <input type="checkbox" id="toggle-compact" style="margin-right:4px;cursor:pointer;vertical-align:-1px">Compact 8.5&#8243;
+    </label>
+    <button id="copy-link-btn" title="Copy a shareable link to this view" style="font-family:'SF Mono',Menlo,monospace;font-size:12px;color:#555;background:#f4f1e8;border:1px solid #ddd;border-radius:3px;padding:2px 8px;cursor:pointer;margin-right:8px">Copy link</button>
+    <button id="close-btn" title="Close (Ctrl+\)">&times;</button>
+  </div>
+  <div id="editor-wrap"><textarea id="editor"></textarea></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/addon/edit/closebrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/addon/lint/lint.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/addon/lint/json-lint.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jsonlint/1.6.0/jsonlint.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js"></script>
+<script>
+function __runGantt() {
+"use strict";
+const { compressToEncodedURIComponent, decompressFromEncodedURIComponent } = window.LZString || {};
+
+// ─── Default Data ────────────────────────────────────────────────
+const DEFAULT_DATA = {
+  title: "Example Plan",
+  note: "Demo of the planner — double-click to edit, drag to reschedule, Ctrl+\\ for the JSON",
+  capacity: [
+    { name: "Cluster A", chip: "H100", chips: 256, from: "2026-01-15", color: "#5f7488" },
+    { name: "Cluster B", chip: "B200", chips: 256, from: "2026-02-15", color: "#8a6a44", grows: [{ date: "2026-04-01", to: 512 }] }
+  ],
+  workstreams: [
+    {
+      name: "Workstream One",
+      note: "Example pre-work",
+      tasks: [
+        { name: "Build A", start: ["date", "2026-01-20"], end: ["weeks", 4], significance: 3, cluster: "Cluster A", tooltip: "**Build A**\n\nAn example activity." },
+        { name: "Build B", start: "Build A", end: ["weeks", 6], significance: 4, cluster: "Cluster A", tooltip: "**Build B**\n\nChained to Build A." }
+      ]
+    },
+    {
+      name: "Workstream Two",
+      tasks: [
+        { name: "Scale-up", start: ["date", "2026-03-01"], end: ["weeks", 8], significance: 5, cluster: "Cluster B", chips: 256, tooltip: "**Scale-up**\n\nUses half of Cluster B." }
+      ],
+      milestones: [
+        { name: "Launch", date: "2026-05-15", emoji: "🚀", line: "#c0392b", tooltip: "**Launch**" }
+      ]
+    }
+  ]
+};
+
+// ─── Palette ─────────────────────────────────────────────────────
+const WORKSTREAM_COLORS = ["#b8c4cc", "#c4bab0", "#a8b8a0", "#c0b0c4", "#b0c0c4"];
+const BACKGROUND = "#fffff8";
+const TODAY_COLOR = "#c0392b";
+const DRAG_HL = "#2b6cb0"; // outline/labels for the item(s) being dragged
+
+// Compute-capacity scaling: lane height ∝ pool FLOPs (chips × per-chip FLOPs),
+// the largest pool capped at CAP_PX. Per-chip peak BF16 FLOP/s cached from
+// `floppy accels`.
+const CAP_PX = 20;
+const FLOPS_PER_CHIP = { H100: 9.9e14, H200: 1.98e15, B200: 2.5e15, A100: 3.12e14, v4p: 2.75e14, v5e: 1.97e14, v5p: 4.59e14, v6e: 9.18e14 };
+function chipType(cl) {
+  if (cl.chip) return cl.chip;
+  const n = (cl.name || "").toUpperCase();          // fall back to inferring from the name
+  if (n.includes("B200")) return "B200";
+  if (n.includes("H200")) return "H200";
+  if (n.includes("H100")) return "H100";
+  if (n.includes("A100")) return "A100";
+  if (n.includes("V4")) return "v4p";
+  if (n.includes("V5P")) return "v5p";
+  if (n.includes("V5E")) return "v5e";
+  if (n.includes("V6E")) return "v6e";
+  return null;
+}
+function chipFlops(cl) { return FLOPS_PER_CHIP[chipType(cl)] || 0; }
+function capCluster(data, name) { return (data.capacity || []).find(c => c.name === name) || null; }
+function capChipsAt(cl, date) {
+  let chips = cl.chips || 0, best = -Infinity;       // latest growth on/before `date` wins
+  if (Array.isArray(cl.grows)) for (const g of cl.grows) {
+    const gd = +parseDate(g.date);
+    if (gd <= +date && gd > best) { best = gd; chips = g.to; }
+  }
+  return chips;
+}
+function capMaxChips(cl) {
+  let m = cl.chips || 0;
+  if (Array.isArray(cl.grows)) for (const g of cl.grows) m = Math.max(m, g.to);
+  return m;
+}
+function poolFlops(cl) { return capMaxChips(cl) * chipFlops(cl); }       // peak FLOP/s at full size
+function flopsAt(cl, date) { return capChipsAt(cl, date) * chipFlops(cl); }
+const GRID_COLOR = "#ccc";
+const MUTED_TEXT = "#888";
+
+// ─── Span Resolution ────────────────────────────────────────────
+function validate(data) {
+  if (!data || typeof data !== "object") throw new Error("Root must be an object");
+  if (!Array.isArray(data.workstreams)) throw new Error("'workstreams' must be an array");
+  const allNames = new Set();
+  for (const ws of data.workstreams) {
+    if (!ws.name) throw new Error("Every workstream needs a 'name'");
+    if (!Array.isArray(ws.tasks)) throw new Error(`Workstream '${ws.name}': 'tasks' must be an array`);
+    for (const t of ws.tasks) {
+      if (!t.name) throw new Error(`A task in '${ws.name}' is missing a 'name'`);
+      if (allNames.has(t.name)) throw new Error(`Duplicate task name: '${t.name}'`);
+      allNames.add(t.name);
+    }
+  }
+}
+
+function parseDate(s) {
+  const d = new Date(s + "T00:00:00");
+  if (isNaN(d)) throw new Error(`Invalid date: '${s}'`);
+  return d;
+}
+
+function addDuration(start, spec) {
+  const d = new Date(start);
+  const [unit, n] = spec;
+  if (unit === "days") d.setDate(d.getDate() + n);
+  else if (unit === "weeks") d.setDate(d.getDate() + n * 7);
+  else if (unit === "months") d.setMonth(d.getMonth() + n);
+  else if (unit === "date") return parseDate(n);
+  else throw new Error(`Unknown duration unit: '${unit}'`);
+  return d;
+}
+
+function resolveSpans(data) {
+  const taskMap = {};
+  for (const ws of data.workstreams)
+    for (const t of ws.tasks) taskMap[t.name] = t;
+
+  const resolved = new Set();
+  const resolving = new Set();
+
+  function resolve(name) {
+    if (resolved.has(name)) return;
+    if (resolving.has(name)) throw new Error(`Circular dependency involving '${name}'`);
+    resolving.add(name);
+    const t = taskMap[name];
+    if (!t) throw new Error(`Unknown task reference: '${name}'`);
+
+    // Resolve start
+    if (typeof t.start === "string") {
+      resolve(t.start);
+      t._start = new Date(taskMap[t.start]._end);
+    } else if (Array.isArray(t.start) && t.start[0] === "date") {
+      t._start = parseDate(t.start[1]);
+    } else if (Array.isArray(t.start) && t.start[0] === "after") {
+      // ["after", taskName, ["days", n]] — predecessor's end plus a lag
+      const pred = t.start[1];
+      if (!taskMap[pred]) throw new Error(`Task '${name}': unknown predecessor '${pred}'`);
+      resolve(pred);
+      t._start = addDuration(taskMap[pred]._end, t.start[2] || ["days", 0]);
+    } else {
+      throw new Error(`Task '${name}': invalid start spec`);
+    }
+
+    // Resolve end
+    if (Array.isArray(t.end)) {
+      t._end = addDuration(t._start, t.end);
+    } else {
+      throw new Error(`Task '${name}': invalid end spec`);
+    }
+
+    resolving.delete(name);
+    resolved.add(name);
+  }
+
+  for (const name of Object.keys(taskMap)) resolve(name);
+}
+
+// ─── Layout ──────────────────────────────────────────────────────
+function computeLayout(data, containerWidth) {
+  const PAD_LEFT = 12;
+  const PAD_RIGHT = 24;
+  const TITLE_HEIGHT = data.title ? 44 : 0;
+  const NOTE_HEIGHT = data.note ? 20 : 0;
+  const AXIS_HEIGHT = 28;
+  const WS_HEADER_HEIGHT = 28;
+  const WS_NOTE_HEIGHT = 16;
+  const TASK_ROW_HEIGHT = 24;
+  const MILESTONE_ROW_HEIGHT = 22;
+  const WS_GAP = 18;
+  const SIGNIFICANCE_PX = 3; // bar thickness per significance unit (absolute, not relative)
+
+  // Find time range
+  let minDate = Infinity, maxDate = -Infinity;
+  for (const ws of data.workstreams) {
+    for (const t of ws.tasks) {
+      if (t._start < minDate) minDate = +t._start;
+      if (t._end > maxDate) maxDate = +t._end;
+    }
+    if (ws.milestones) {
+      for (const m of ws.milestones) {
+        const md = parseDate(m.date);
+        if (+md < minDate) minDate = +md;
+        if (+md > maxDate) maxDate = +md;
+      }
+    }
+  }
+
+  // Pad time range by ~5% on each side
+  const range = maxDate - minDate;
+  const pad = range * 0.05;
+  minDate = new Date(minDate - pad);
+  maxDate = new Date(maxDate + pad);
+
+  const chartLeft = PAD_LEFT;
+  const chartRight = containerWidth - PAD_RIGHT;
+  const chartWidth = chartRight - chartLeft;
+
+  function timeToX(d) {
+    return chartLeft + ((+d - +minDate) / (+maxDate - +minDate)) * chartWidth;
+  }
+
+  // Compute y positions
+  let y = TITLE_HEIGHT + NOTE_HEIGHT + 8 + AXIS_HEIGHT;
+  const wsLayouts = [];
+  for (let wi = 0; wi < data.workstreams.length; wi++) {
+    const ws = data.workstreams[wi];
+    const wsY = y;
+    y += WS_HEADER_HEIGHT;
+    if (ws.note) y += WS_NOTE_HEIGHT;
+
+    const taskLayouts = [];
+    for (let ti = 0; ti < ws.tasks.length; ti++) {
+      const t = ws.tasks[ti];
+      // Absolute thickness: significance × fixed px (consistent across all
+      // workstreams), clamped to the row height so bars never overlap.
+      const barH = t.significance != null
+        ? Math.min(t.significance * SIGNIFICANCE_PX, TASK_ROW_HEIGHT)
+        : 1;
+      taskLayouts.push({
+        name: t.name,
+        tooltip: t.tooltip || null,
+        cluster: t.cluster || null,
+        link: t.link || null,
+        barH: barH,
+        x1: timeToX(t._start),
+        x2: timeToX(t._end),
+        y: y + TASK_ROW_HEIGHT / 2,
+        rowY: y,
+        wsIndex: wi, taskIndex: ti,
+        startDate: t._start, endDate: t._end
+      });
+      y += TASK_ROW_HEIGHT;
+    }
+    // Milestones — packed onto shared rows (lanes) for a dense display: each one
+    // stays on a lane unless its marker+label would overlap the previous on that
+    // lane, in which case it bumps down to the next free lane.
+    const milestoneLayouts = [];
+    if (ws.milestones && ws.milestones.length) {
+      const MS_LABEL_PX = 11, MS_GAP = 12;
+      const items = ws.milestones.map((m, mi) => {
+        const date = parseDate(m.date);
+        const x = timeToX(date);
+        return {
+          name: m.name, tooltip: m.tooltip || null, emoji: m.emoji || null,
+          line: m.line || null, x, date, mi,
+          leftX: x - 8,                                   // marker extends left
+          rightX: x + 12 + measureText(m.name, MS_LABEL_PX) // label extends right
+        };
+      });
+      items.sort((a, b) => a.leftX - b.leftX);
+      const laneEnd = []; // rightmost occupied x per lane
+      for (const it of items) {
+        let lane = 0;
+        while (lane < laneEnd.length && it.leftX <= laneEnd[lane] + MS_GAP) lane++;
+        laneEnd[lane] = it.rightX;
+        it.lane = lane;
+      }
+      for (const it of items) {
+        milestoneLayouts.push({
+          name: it.name, tooltip: it.tooltip, emoji: it.emoji, line: it.line,
+          x: it.x, date: it.date, wsIndex: wi, msIndex: it.mi,
+          y: y + it.lane * MILESTONE_ROW_HEIGHT + MILESTONE_ROW_HEIGHT / 2,
+          rowY: y + it.lane * MILESTONE_ROW_HEIGHT
+        });
+      }
+      y += laneEnd.length * MILESTONE_ROW_HEIGHT;
+    }
+    wsLayouts.push({
+      name: ws.name, note: ws.note, y: wsY,
+      color: WORKSTREAM_COLORS[wi % WORKSTREAM_COLORS.length],
+      tasks: taskLayouts, milestones: milestoneLayouts
+    });
+    y += WS_GAP;
+  }
+
+  // Capacity / utilization section — one lane per cluster, below the workstreams.
+  // Lane height encodes the pool size (chips, capped); grey = total capacity,
+  // colour = chips in use by activities at each moment.
+  let capacityLayout = null;
+  if (Array.isArray(data.capacity) && data.capacity.length) {
+    const capY = y;
+    y += WS_HEADER_HEIGHT + WS_NOTE_HEIGHT;
+    const clampX = (ms) => Math.max(chartLeft, Math.min(timeToX(new Date(ms)), chartRight));
+
+    // chips in use on a cluster at a given moment (a task with no `chips` uses
+    // the whole pool); clamped to capacity for height purposes
+    function usedAtTime(clName, date) {
+      let sum = 0;
+      const cl = capCluster(data, clName);
+      for (const ws of data.workstreams)
+        for (const t of ws.tasks)
+          if (t.cluster === clName && t._start <= date && date < t._end)
+            sum += (t.chips != null ? t.chips : capChipsAt(cl, date));
+      return sum;
+    }
+
+    // FLOPs height scale: log10, so small pools stay visible. Smallest pool maps
+    // to CAP_MIN_PX, largest to CAP_PX, interpolated in log space.
+    const CAP_MIN_PX = 6;
+    const flopsList = data.capacity.map(poolFlops).filter(f => f > 0);
+    const logMax = flopsList.length ? Math.log10(Math.max(...flopsList)) : 0;
+    const logMin = flopsList.length ? Math.log10(Math.min(...flopsList)) : 0;
+    const flopsThickness = (flops) => {
+      if (flops <= 0) return 0;
+      if (logMax <= logMin) return CAP_PX;
+      const t = Math.max(0, Math.min(1, (Math.log10(flops) - logMin) / (logMax - logMin)));
+      return CAP_MIN_PX + (CAP_PX - CAP_MIN_PX) * t;
+    };
+
+    const rows = [];
+    for (const cl of data.capacity) {
+      const from = +parseDate(cl.from), to = cl.to ? +parseDate(cl.to) : +maxDate;
+      const maxThick = flopsThickness(poolFlops(cl));
+      const slotH = Math.max(maxThick, 14) + 12;
+      const centerY = y + slotH / 2;
+
+      // Extend the drawn window to cover any usage outside [from, to] — e.g. an
+      // activity scheduled before the cluster comes online — so over-use shows there.
+      let winStart = from, winEnd = to;
+      for (const ws of data.workstreams)
+        for (const t of ws.tasks)
+          if (t.cluster === cl.name) { winStart = Math.min(winStart, +t._start); winEnd = Math.max(winEnd, +t._end); }
+      winStart = Math.max(winStart, +minDate); winEnd = Math.min(winEnd, +maxDate);
+
+      // Breakpoints: window ends, online window ends, growth events, task starts/ends
+      const bps = new Set([winStart, winEnd, from, to]);
+      if (cl.grows) for (const g of cl.grows) { const gd = +parseDate(g.date); if (gd > winStart && gd < winEnd) bps.add(gd); }
+      for (const ws of data.workstreams)
+        for (const t of ws.tasks)
+          if (t.cluster === cl.name) {
+            const s = Math.max(+t._start, winStart), e = Math.min(+t._end, winEnd);
+            if (e > s) { bps.add(s); bps.add(e); }
+          }
+      const pts = [...bps].filter(p => p >= winStart && p <= winEnd).sort((a, b) => a - b);
+
+      const segs = [];
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i], b = pts[i + 1], mid = new Date((a + b) / 2);
+        const online = +mid >= from && +mid < to;
+        const avail = online ? capChipsAt(cl, mid) : 0; // 0 chips before online / after lost
+        const used = usedAtTime(cl.name, mid);
+        let ghostH = 0, solidH = 0, redH = 0;
+        if (avail > 0) {
+          const H = flopsThickness(avail * chipFlops(cl)), u = used / avail;
+          ghostH = H;
+          solidH = Math.max(0, 1 - Math.min(u, 1)) * H;  // free capacity (shrinks with use)
+          redH = Math.max(0, Math.min(u - 1, 1)) * H;    // over-subscription
+        } else if (used > 0) {
+          redH = flopsThickness(poolFlops(cl));          // using an offline cluster → full over-use
+        }
+        segs.push({ x1: clampX(a), x2: clampX(b), ghostH, solidH, redH });
+      }
+      rows.push({
+        name: cl.name, color: cl.color || "#888", note: cl.note || null,
+        centerY, segs, slotH, lostX: cl.to ? clampX(+parseDate(cl.to)) : null
+      });
+      y += slotH;
+    }
+    capacityLayout = { y: capY, rows };
+    y += WS_GAP;
+  }
+
+  // Month grid
+  const months = [];
+  const cursor = new Date(minDate);
+  cursor.setDate(1);
+  cursor.setMonth(cursor.getMonth() + 1);
+  while (cursor <= maxDate) {
+    months.push({ date: new Date(cursor), x: timeToX(cursor) });
+    cursor.setMonth(cursor.getMonth() + 1);
+  }
+
+  // Thin labels if timeline > 18 months
+  const thinLabels = months.length > 18;
+
+  return {
+    svgWidth: containerWidth,
+    svgHeight: y + 20,
+    titleY: 32,
+    noteY: TITLE_HEIGHT + 14,
+    axisY: TITLE_HEIGHT + NOTE_HEIGHT + 8,
+    chartLeft, chartRight,
+    minDate, maxDate,
+    timeToX, months, thinLabels,
+    workstreams: wsLayouts,
+    capacity: capacityLayout
+  };
+}
+
+// ─── SVG Rendering ───────────────────────────────────────────────
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function el(tag, attrs, text) {
+  const e = document.createElementNS(SVG_NS, tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+// Text measurement via offscreen canvas
+const _measureCtx = document.createElement("canvas").getContext("2d");
+function measureText(str, fontSize) {
+  _measureCtx.font = fontSize + 'px "ET Book", Palatino, Georgia, serif';
+  return _measureCtx.measureText(str).width;
+}
+
+// Word-wrap into lines that fit maxWidth; never splits a word
+function wrapText(str, fontSize, maxWidth) {
+  const words = str.split(/\s+/);
+  if (words.length === 0) return [str];
+  const lines = [];
+  let cur = words[0];
+  for (let i = 1; i < words.length; i++) {
+    const test = cur + " " + words[i];
+    if (measureText(test, fontSize) <= maxWidth) {
+      cur = test;
+    } else {
+      lines.push(cur);
+      cur = words[i];
+    }
+  }
+  lines.push(cur);
+  return lines;
+}
+
+// ─── Tooltip ─────────────────────────────────────────────────────
+const tooltipEl = document.getElementById("tooltip");
+let tooltipVisible = false;
+
+function showTooltip(md, evt) {
+  tooltipEl.innerHTML = marked.parse(md);
+  tooltipEl.classList.add("visible");
+  tooltipVisible = true;
+  positionTooltip(evt);
+}
+
+function positionTooltip(evt) {
+  const pad = 12;
+  const x = evt.clientX + pad;
+  const y = evt.clientY + pad;
+  const r = tooltipEl.getBoundingClientRect();
+  const overRight = x + r.width > window.innerWidth - pad;
+  const overBottom = y + r.height > window.innerHeight - pad;
+  tooltipEl.style.left = (overRight ? evt.clientX - r.width - pad : x) + "px";
+  tooltipEl.style.top = (overBottom ? evt.clientY - r.height - pad : y) + "px";
+}
+
+function hideTooltip() {
+  tooltipEl.classList.remove("visible");
+  tooltipVisible = false;
+}
+
+function addTooltipTarget(parent, hitRect, md, link) {
+  const hit = el("rect", Object.assign({}, hitRect, {
+    fill: "transparent", stroke: "none", cursor: link ? "pointer" : "default"
+  }));
+  if (md) {
+    hit.addEventListener("mouseenter", function (e) { showTooltip(md, e); });
+    hit.addEventListener("mousemove", function (e) { if (tooltipVisible) positionTooltip(e); });
+    hit.addEventListener("mouseleave", hideTooltip);
+  }
+  if (link) hit.addEventListener("click", function () { window.open(link, "_blank", "noopener"); });
+  parent.appendChild(hit);
+}
+
+function renderSVG(data, layout) {
+  const svg = el("svg", {
+    width: layout.svgWidth, height: layout.svgHeight,
+    xmlns: SVG_NS, style: `background:${BACKGROUND}`
+  });
+
+  // Title
+  if (data.title) {
+    svg.appendChild(el("text", {
+      x: layout.chartLeft, y: layout.titleY,
+      "font-family": '"ET Book", Palatino, Georgia, serif',
+      "font-size": "22", fill: "#111", "font-weight": "normal"
+    }, data.title));
+  }
+
+  // Note
+  if (data.note) {
+    svg.appendChild(el("text", {
+      x: layout.chartLeft, y: layout.noteY,
+      "font-family": '"ET Book", Palatino, Georgia, serif',
+      "font-size": "13", fill: MUTED_TEXT, "font-style": "italic"
+    }, data.note));
+  }
+
+  const MONTH_NAMES = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+
+  // Month gridlines + labels
+  for (let i = 0; i < layout.months.length; i++) {
+    const m = layout.months[i];
+    // Gridline
+    svg.appendChild(el("line", {
+      x1: m.x, y1: layout.axisY + 20, x2: m.x, y2: layout.svgHeight - 20,
+      stroke: GRID_COLOR, "stroke-width": "0.5", "stroke-dasharray": "2,3",
+      opacity: "0.5"
+    }));
+    // Label (thin if needed: show only Jan/Apr/Jul/Oct)
+    const mo = m.date.getMonth();
+    if (!layout.thinLabels || mo % 3 === 0) {
+      const label = MONTH_NAMES[mo] + (mo === 0 ? " " + m.date.getFullYear() : "");
+      svg.appendChild(el("text", {
+        x: m.x, y: layout.axisY + 14,
+        "font-family": '"ET Book", Palatino, Georgia, serif',
+        "font-size": "11", fill: MUTED_TEXT, "text-anchor": "middle"
+      }, label));
+    }
+  }
+
+  // Starting (partial) month — its gridline falls before the left bound, so it
+  // wouldn't otherwise be labeled. Anchor it at the left edge.
+  if (!layout.thinLabels) {
+    const sMo = layout.minDate.getMonth();
+    svg.appendChild(el("text", {
+      x: layout.chartLeft, y: layout.axisY + 14,
+      "font-family": '"ET Book", Palatino, Georgia, serif',
+      "font-size": "11", fill: MUTED_TEXT, "text-anchor": "start"
+    }, MONTH_NAMES[sMo] + (sMo === 0 ? " " + layout.minDate.getFullYear() : "")));
+  }
+
+  // Cluster drop markers — labels only (no full-height line); the month grid
+  // provides the only vertical structure. Each drop reads as a colored ↓ label.
+  if (Array.isArray(data.clusters)) {
+    for (const c of data.clusters) {
+      const cd = parseDate(c.date);
+      if (cd < layout.minDate || cd > layout.maxDate) continue;
+      const cx = layout.timeToX(cd);
+      const col = c.color || "#7a8a6a";
+      const labelStr = "↓ " + c.label;
+      // Left-align at the drop date (the cluster's online edge); flip to right-anchor
+      // only if it would spill off the right edge
+      const w = measureText(labelStr, 10);
+      const edge = 3;
+      let lx = cx, anchor = "start";
+      if (cx + w > layout.svgWidth - edge) { lx = layout.svgWidth - edge; anchor = "end"; }
+      svg.appendChild(el("text", {
+        x: lx, y: layout.svgHeight - 8,
+        "font-family": '"ET Book", Palatino, Georgia, serif',
+        "font-size": "10", fill: col, "text-anchor": anchor
+      }, labelStr));
+    }
+  }
+
+  // Today line
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  if (showTodayLine && today >= layout.minDate && today <= layout.maxDate) {
+    const tx = layout.timeToX(today);
+    svg.appendChild(el("line", {
+      x1: tx, y1: layout.axisY + 20, x2: tx, y2: layout.svgHeight - 20,
+      stroke: TODAY_COLOR, "stroke-width": "0.75", "stroke-dasharray": "4,3",
+      opacity: "0.7"
+    }));
+  }
+
+  // Drag/resize alignment guide — full-height dotted line at the snapped edge
+  if (dragGuide) {
+    const gx = layout.timeToX(dragGuide);
+    svg.appendChild(el("line", {
+      x1: gx, y1: layout.axisY + 20, x2: gx, y2: layout.svgHeight - 20,
+      stroke: DRAG_HL, "stroke-width": "1", "stroke-dasharray": "2,3", opacity: "0.85"
+    }));
+  }
+
+  // Workstreams
+  for (const ws of layout.workstreams) {
+    // Workstream header
+    svg.appendChild(el("text", {
+      x: layout.chartLeft, y: ws.y + 18,
+      "font-family": '"ET Book", Palatino, Georgia, serif',
+      "font-size": "14", fill: "#333", "font-weight": "bold",
+      "letter-spacing": "0.3"
+    }, ws.name));
+
+    // Workstream note
+    if (ws.note) {
+      svg.appendChild(el("text", {
+        x: layout.chartLeft, y: ws.y + 32,
+        "font-family": '"ET Book", Palatino, Georgia, serif',
+        "font-size": "11", fill: MUTED_TEXT, "font-style": "italic"
+      }, ws.note));
+    }
+
+    // Task bars
+    for (const t of ws.tasks) {
+      const barH = t.barH;
+      const barY = t.y - barH / 2;
+      const barW = Math.max(t.x2 - t.x1, 2);
+
+      const barAttrs = { x: t.x1, y: barY, width: barW, height: barH, fill: ws.color };
+      if (barH >= 4) {
+        barAttrs.stroke = "#888";
+        barAttrs["stroke-width"] = "0.5";
+        barAttrs.rx = "2";
+        barAttrs.ry = "2";
+      }
+      svg.appendChild(el("rect", barAttrs));
+
+      // Drag highlight — outline the dragged item (and, in the same colour, the
+      // items moving with it) and show their moving dates above the bar
+      if (dragHighlight && dragHighlight.tasks && dragHighlight.tasks.has(t.name)) {
+        const isPrimary = t.name === dragHighlight.primary;
+        const pad = 2.5;
+        svg.appendChild(el("rect", {
+          x: t.x1 - pad, y: barY - pad, width: barW + 2 * pad, height: barH + 2 * pad,
+          fill: "none", stroke: DRAG_HL, "stroke-width": isPrimary ? 2 : 1.25,
+          "stroke-dasharray": isPrimary ? "" : "3,2", rx: 3, ry: 3
+        }));
+        svg.appendChild(el("text", {
+          x: t.x1, y: barY - pad - 4,
+          "font-family": '"SF Mono", Menlo, monospace', "font-size": "9",
+          fill: DRAG_HL, "text-anchor": "start"
+        }, fmtShort(t.startDate) + " → " + fmtShort(t.endDate)));
+      }
+
+      // Label — sits left of the bar when it fits there; otherwise flips to the
+      // right of the bar when that side has more room (avoids spilling off the
+      // left edge for bars that start near the chart's left), else wraps left.
+      const labelPad = 6;
+      const fontSize = 11;
+      const lineHeight = 13;
+      const textW = measureText(t.name, fontSize);
+      const spaceLeft = t.x1 - labelPad - layout.chartLeft;
+      const spaceRight = layout.chartRight - (t.x2 + labelPad);
+      const flipRight = textW > spaceLeft && spaceRight > spaceLeft;
+
+      let clusterX = t.x2 + labelPad; // where the cluster annotation starts
+      if (flipRight) {
+        const anchorX = t.x2 + labelPad;
+        const lines = textW > spaceRight ? wrapText(t.name, fontSize, Math.max(spaceRight, 40)) : [t.name];
+        const totalH = lines.length * lineHeight;
+        const startY = t.y + 3.5 - (totalH - lineHeight) / 2;
+        const txt = el("text", {
+          x: anchorX, y: startY,
+          "font-family": '"ET Book", Palatino, Georgia, serif',
+          "font-size": fontSize, fill: "#444", "text-anchor": "start"
+        });
+        let widest = 0;
+        for (let li = 0; li < lines.length; li++) {
+          const tspan = el("tspan", { x: anchorX, dy: li === 0 ? "0" : lineHeight });
+          tspan.textContent = lines[li];
+          txt.appendChild(tspan);
+          widest = Math.max(widest, measureText(lines[li], fontSize));
+        }
+        svg.appendChild(txt);
+        clusterX = anchorX + widest + 8; // push cluster annotation past the flipped label
+      } else {
+        const anchorX = t.x1 - labelPad;
+        // Wrap to available space; allow overlapping the bar a bit (+20px grace)
+        const maxW = spaceLeft + 20;
+        const lines = textW > spaceLeft ? wrapText(t.name, fontSize, maxW) : [t.name];
+        const totalH = lines.length * lineHeight;
+        const startY = t.y + 3.5 - (totalH - lineHeight) / 2; // vertically center block on bar
+        const txt = el("text", {
+          x: anchorX, y: startY,
+          "font-family": '"ET Book", Palatino, Georgia, serif',
+          "font-size": fontSize, fill: "#444", "text-anchor": "end"
+        });
+        for (let li = 0; li < lines.length; li++) {
+          const tspan = el("tspan", { x: anchorX, dy: li === 0 ? "0" : lineHeight });
+          tspan.textContent = lines[li];
+          txt.appendChild(tspan);
+        }
+        svg.appendChild(txt);
+      }
+
+      // Cluster annotation — small muted label to the right of the bar end
+      // (or past the flipped label so the two don't overlap)
+      if (t.cluster) {
+        svg.appendChild(el("text", {
+          x: clusterX, y: t.y + 3.5,
+          "font-family": '"ET Book", Palatino, Georgia, serif',
+          "font-size": "10", fill: "#999", "font-style": "italic",
+          "text-anchor": "start"
+        }, t.cluster));
+      }
+
+      // Interaction: drag (move/resize), double-click (edit), hover (tooltip),
+      // single-click (open link)
+      addTaskHandles(svg, t);
+    }
+
+    // Milestones
+    for (const m of ws.milestones) {
+      const size = 5;
+
+      // Optional full-height marker line across the whole timeline
+      if (m.line) {
+        svg.appendChild(el("line", {
+          x1: m.x, y1: layout.axisY + 20, x2: m.x, y2: layout.svgHeight - 20,
+          stroke: m.line, "stroke-width": "1", "stroke-dasharray": "2,4", opacity: "0.75"
+        }));
+      }
+
+      // Drag highlight for a milestone being dragged
+      if (dragHighlight && dragHighlight.milestone &&
+          dragHighlight.milestone.wsIndex === m.wsIndex && dragHighlight.milestone.msIndex === m.msIndex) {
+        svg.appendChild(el("circle", {
+          cx: m.x, cy: m.y, r: 9, fill: "none", stroke: DRAG_HL, "stroke-width": 2
+        }));
+      }
+
+      // Emoji milestone — render the glyph as the marker, with the name beside it
+      if (m.emoji) {
+        svg.appendChild(el("text", {
+          x: m.x, y: m.y + 6,
+          "font-size": "16", "text-anchor": "middle"
+        }, m.emoji));
+        svg.appendChild(el("text", {
+          x: m.x + 12, y: m.y + 3.5,
+          "font-family": '"ET Book", Palatino, Georgia, serif',
+          "font-size": "11", fill: "#444", "font-style": "italic", "text-anchor": "start"
+        }, m.name));
+        addMilestoneHandles(svg, m, 22 + measureText(m.name, 11) + 6);
+        continue;
+      }
+
+      const diamond = `M${m.x},${m.y - size} L${m.x + size},${m.y} L${m.x},${m.y + size} L${m.x - size},${m.y} Z`;
+      svg.appendChild(el("path", {
+        d: diamond, fill: "#111", stroke: "none"
+      }));
+      const mLabelX = m.x + size + 5;
+      const mFontSize = 11;
+      const mLineHeight = 13;
+      const mTextW = measureText(m.name, mFontSize);
+      const mSpaceRight = layout.chartRight - mLabelX;
+      const mLines = mTextW > mSpaceRight ? wrapText(m.name, mFontSize, Math.max(mSpaceRight, 40)) : [m.name];
+      const mTotalH = mLines.length * mLineHeight;
+      const mStartY = m.y + 3.5 - (mTotalH - mLineHeight) / 2;
+      const mTxt = el("text", {
+        x: mLabelX, y: mStartY,
+        "font-family": '"ET Book", Palatino, Georgia, serif',
+        "font-size": mFontSize, fill: "#444", "font-style": "italic",
+        "text-anchor": "start"
+      });
+      for (let li = 0; li < mLines.length; li++) {
+        const tspan = el("tspan", { x: mLabelX, dy: li === 0 ? "0" : mLineHeight });
+        tspan.textContent = mLines[li];
+        mTxt.appendChild(tspan);
+      }
+      svg.appendChild(mTxt);
+
+      addMilestoneHandles(svg, m, size * 2 + 4 + measureText(m.name, 11) + 10);
+    }
+  }
+
+  // ─── Capacity / slack lanes (below the workstreams) ───────────────
+  if (layout.capacity) {
+    const cap = layout.capacity;
+    // Section header
+    svg.appendChild(el("text", {
+      x: layout.chartLeft, y: cap.y + 18,
+      "font-family": '"ET Book", Palatino, Georgia, serif',
+      "font-size": "14", fill: "#333", "font-weight": "bold", "letter-spacing": "0.3"
+    }, "Compute capacity"));
+    svg.appendChild(el("text", {
+      x: layout.chartLeft, y: cap.y + 32,
+      "font-family": '"ET Book", Palatino, Georgia, serif',
+      "font-size": "11", fill: MUTED_TEXT, "font-style": "italic"
+    }, "Height = FLOPs in pool (log) · solid = free · faded = in use · red = over-subscribed"));
+
+    for (const row of cap.rows) {
+      for (const s of row.segs) {
+        const w = s.x2 - s.x1;
+        if (w <= 0) continue;
+        // Faded ghost of the full pool (what's there while online, regardless of use)
+        if (s.ghostH > 0) svg.appendChild(el("rect", {
+          x: s.x1, y: row.centerY - s.ghostH / 2, width: w, height: s.ghostH, fill: row.color, opacity: "0.2"
+        }));
+        // Solid = free capacity, shrinking centred as compute gets used
+        if (s.solidH > 0) svg.appendChild(el("rect", {
+          x: s.x1, y: row.centerY - s.solidH / 2, width: w, height: s.solidH, fill: row.color, opacity: "0.95"
+        }));
+        // Over-subscription shown in red (capped at full height)
+        if (s.redH > 0) svg.appendChild(el("rect", {
+          x: s.x1, y: row.centerY - s.redH / 2, width: w, height: s.redH, fill: "#c0392b", opacity: "0.9"
+        }));
+      }
+      // "Lost" end-cap + note where a cluster goes away
+      if (row.lostX != null) {
+        svg.appendChild(el("line", {
+          x1: row.lostX, y1: row.centerY - 7, x2: row.lostX, y2: row.centerY + 7,
+          stroke: row.color, "stroke-width": "1.25"
+        }));
+        if (row.note) {
+          svg.appendChild(el("text", {
+            x: row.lostX + 6, y: row.centerY + 3.5,
+            "font-family": '"ET Book", Palatino, Georgia, serif',
+            "font-size": "10", fill: row.color, "font-style": "italic", "text-anchor": "start"
+          }, row.note));
+        }
+      }
+      // Cluster name — left-aligned, on a page-colored chip so it never collides
+      // with a lane that starts at the very left edge
+      const lw = measureText(row.name, 11);
+      svg.appendChild(el("rect", {
+        x: layout.chartLeft - 1, y: row.centerY - 7, width: lw + 4, height: 14, fill: BACKGROUND
+      }));
+      svg.appendChild(el("text", {
+        x: layout.chartLeft, y: row.centerY + 3.5,
+        "font-family": '"ET Book", Palatino, Georgia, serif',
+        "font-size": "11", fill: row.color, "text-anchor": "start"
+      }, row.name));
+
+      // Hover hit-area over the whole lane → highlight active activities at that time
+      const hit = el("rect", {
+        x: layout.chartLeft, y: row.centerY - row.slotH / 2,
+        width: layout.chartRight - layout.chartLeft, height: row.slotH,
+        fill: "transparent", cursor: "crosshair"
+      });
+      hit.addEventListener("mousemove", e => capLaneHover(row.name, row.color, e.clientX));
+      hit.addEventListener("mouseleave", clearCapHover);
+      svg.appendChild(hit);
+    }
+  }
+
+  // Mouse-following crosshair: full-height guide line + date label under the axis.
+  // Always present (hidden until hovered); moved live on mousemove without a re-render.
+  const chy1 = layout.axisY + 20, chy2 = layout.svgHeight - 20;
+  const cx0 = Math.max(layout.chartLeft, Math.min(crosshair.userX, layout.chartRight));
+  const disp = crosshair.visible ? "inline" : "none";
+  chLine = el("line", {
+    x1: cx0, y1: chy1, x2: cx0, y2: chy2, stroke: "#555",
+    "stroke-width": "0.75", "stroke-dasharray": "2,3", opacity: "0.8", display: disp
+  });
+  chBg = el("rect", { x: cx0 - 34, y: layout.axisY + 18, width: 68, height: 15, fill: BACKGROUND, opacity: "0.9", display: disp });
+  chText = el("text", {
+    x: cx0, y: layout.axisY + 29, "text-anchor": "middle",
+    "font-family": '"SF Mono", Menlo, monospace', "font-size": "10", fill: "#333", display: disp
+  }, crosshair.visible ? fmtShort(xToTime(layout, cx0)) : "");
+  svg.appendChild(chLine);
+  svg.appendChild(chBg);
+  svg.appendChild(chText);
+
+  hlOverlay = el("g", {}); // hover highlights drawn here (updated in place, no re-render)
+  svg.appendChild(hlOverlay);
+
+  return svg;
+}
+
+// Move the crosshair without re-rendering the chart
+function updateCrosshair(clientX) {
+  if (dragState || !lastSvg || !lastLayout) return; // drag has its own guide
+  const ctm = lastSvg.getScreenCTM();
+  if (!ctm) return;
+  const userX = (clientX - ctm.e) / ctm.a;
+  const cx0 = Math.max(lastLayout.chartLeft, Math.min(userX, lastLayout.chartRight));
+  crosshair.visible = true; crosshair.userX = cx0;
+  if (chLine) {
+    chLine.setAttribute("x1", cx0); chLine.setAttribute("x2", cx0); chLine.setAttribute("display", "inline");
+    chBg.setAttribute("x", cx0 - 34); chBg.setAttribute("display", "inline");
+    chText.setAttribute("x", cx0); chText.setAttribute("display", "inline");
+    chText.textContent = fmtShort(xToTime(lastLayout, cx0));
+  }
+}
+function hideCrosshair() {
+  crosshair.visible = false;
+  if (chLine) { chLine.setAttribute("display", "none"); chBg.setAttribute("display", "none"); chText.setAttribute("display", "none"); }
+}
+
+// ─── App State & Rendering ───────────────────────────────────────
+const container = document.getElementById("chart-container");
+let lastValidData = null;
+let lastLayout = null;   // layout of the most recent render (for drag math)
+let lastSvg = null;      // the rendered <svg> element (for coordinate mapping)
+const TODAY_KEY = "tufte-gantt-today";
+let showTodayLine = localStorage.getItem(TODAY_KEY) !== "0";
+
+// Compact ("page") mode: lay out at a comfortable design width, then scale the
+// whole SVG down to a single 8.5in page width. Same style, just compressed.
+const COMPACT_KEY = "tufte-gantt-compact";
+const COMPACT_DESIGN_WIDTH = 1000; // internal layout width before scaling
+const COMPACT_PAGE_WIDTH = 816;    // 8.5in @ 96dpi
+let compactMode = localStorage.getItem(COMPACT_KEY) === "1";
+
+function render(data) {
+  hideTooltip();
+  const width = compactMode
+    ? COMPACT_DESIGN_WIDTH
+    : (container.clientWidth || window.innerWidth);
+  const layout = computeLayout(data, width);
+  const svg = renderSVG(data, layout);
+  if (compactMode) {
+    const scale = COMPACT_PAGE_WIDTH / layout.svgWidth;
+    svg.setAttribute("viewBox", `0 0 ${layout.svgWidth} ${layout.svgHeight}`);
+    svg.setAttribute("width", COMPACT_PAGE_WIDTH);
+    svg.setAttribute("height", Math.round(layout.svgHeight * scale));
+    svg.setAttribute("preserveAspectRatio", "xMinYMin meet");
+    svg.setAttribute("class", "compact-svg");
+  }
+  const prevL = container.scrollLeft, prevT = container.scrollTop;
+  container.innerHTML = "";
+  container.appendChild(svg);
+  container.scrollLeft = prevL; container.scrollTop = prevT; // don't jump on re-render
+  lastValidData = data;
+  lastLayout = layout;
+  lastSvg = svg;
+  renderHighlights(); // repopulate the hover overlay after a full re-render
+}
+
+// Hover highlights live in a dedicated overlay <g> that we update in place — so
+// hovering never re-renders the chart (which would recreate hit rects under the
+// cursor and make highlights/tooltips flicker or linger).
+let hlOverlay = null;
+function renderHighlights() {
+  if (!hlOverlay || !lastLayout) return;
+  while (hlOverlay.firstChild) hlOverlay.removeChild(hlOverlay.firstChild);
+  // Lane hover → outline the activities using that pool at that time
+  if (hoverHL && hoverHL.tasks && hoverHL.tasks.size) {
+    for (const ws of lastLayout.workstreams)
+      for (const t of ws.tasks)
+        if (hoverHL.tasks.has(t.name)) {
+          const barY = t.y - t.barH / 2, barW = Math.max(t.x2 - t.x1, 2), pad = 2.5;
+          hlOverlay.appendChild(el("rect", {
+            x: t.x1 - pad, y: barY - pad, width: barW + 2 * pad, height: t.barH + 2 * pad,
+            fill: "none", stroke: hoverHL.color, "stroke-width": 2, rx: 3, ry: 3
+          }));
+        }
+  }
+  // Activity hover → outline its pool's lane across the time window, at bar height
+  if (clusterHL && lastLayout.capacity) {
+    for (const row of lastLayout.capacity.rows) {
+      if (row.name !== clusterHL.name) continue;
+      for (const s of row.segs) {
+        const ix1 = Math.max(s.x1, clusterHL.x1), ix2 = Math.min(s.x2, clusterHL.x2);
+        const bh = Math.max(s.ghostH, s.redH);
+        if (ix2 <= ix1 || bh <= 0) continue;
+        hlOverlay.appendChild(el("rect", {
+          x: ix1, y: row.centerY - bh / 2, width: ix2 - ix1, height: bh,
+          fill: "none", stroke: DRAG_HL, "stroke-width": 1.5, rx: 2, ry: 2
+        }));
+      }
+    }
+  }
+}
+
+// \u2500\u2500\u2500 Canonical model + two-way sync \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+// The parsed `model` is the source of truth. The CodeMirror editor and the SVG
+// are both views: editing text updates the model; dragging/modal edits mutate
+// the model and re-serialize it back into the editor.
+let model = null;
+let programmaticChange = false; // guards the editor change handler against our own writes
+
+function renderFromModel() {
+  // Clone so resolveSpans' _start/_end never touch the canonical model
+  const clone = JSON.parse(JSON.stringify(model));
+  validate(clone);
+  resolveSpans(clone);
+  render(clone);
+}
+
+// Parse editor text \u2192 become the model (one-way: text \u2192 model \u2192 render)
+function loadModelFromText(text) {
+  try {
+    const data = JSON.parse(text);
+    validate(data);
+    model = data;
+    renderFromModel();
+    setStatus("Valid JSON \u2713", false);
+    localStorage.setItem(STORAGE_KEY, text);
+    updateUrl();
+  } catch (e) {
+    setStatus(e.message, true);
+  }
+}
+
+// Mutated model \u2192 re-serialize into the editor + re-render (model \u2192 text)
+function commitModel() {
+  const text = JSON.stringify(model, null, 2);
+  programmaticChange = true;
+  const cur = cm.getCursor(), scroll = cm.getScrollInfo();
+  cm.setValue(text);
+  cm.setCursor(cur);
+  cm.scrollTo(scroll.left, scroll.top);
+  localStorage.setItem(STORAGE_KEY, text);
+  renderFromModel();
+  setStatus("Valid JSON \u2713", false);
+  updateUrl();
+}
+
+// \u2500\u2500\u2500 Shareable URL: compress {model + UI state} into the # fragment \u2500\u2500
+function encodeState() {
+  return compressToEncodedURIComponent(JSON.stringify({ d: model, today: showTodayLine, compact: compactMode }));
+}
+function decodeState(hash) {
+  try {
+    const json = decompressFromEncodedURIComponent(hash);
+    if (!json) return null;
+    const p = JSON.parse(json);
+    return (p && p.d) ? p : null;
+  } catch (e) { return null; }
+}
+let urlTimer = null;
+function updateUrl() {
+  clearTimeout(urlTimer);
+  urlTimer = setTimeout(() => {
+    try { history.replaceState(null, "", "#" + encodeState()); } catch (e) { /* URL too long, etc. */ }
+  }, 400);
+}
+
+// \u2500\u2500\u2500 Direct-manipulation editing: dates & forest helpers \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+const DAY_MS = 86400000;
+
+function fmtDate(d) { // ISO, for serializing back into the model
+  const y = d.getFullYear(), m = String(d.getMonth() + 1).padStart(2, "0"), day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+const MONTH_ABBR = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function fmtShort(d) { return MONTH_ABBR[d.getMonth()] + " " + d.getDate(); } // for on-screen readouts
+function dayDiff(a, b) { // whole days from b to a (local midnights)
+  const am = new Date(a.getFullYear(), a.getMonth(), a.getDate());
+  const bm = new Date(b.getFullYear(), b.getMonth(), b.getDate());
+  return Math.round((+am - +bm) / DAY_MS);
+}
+function snapDate(d, unit) {
+  const r = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  if (d.getHours() >= 12) r.setDate(r.getDate() + 1); // nearest day
+  if (unit === "week") {
+    const dow = r.getDay();                       // 0 Sun..6 Sat
+    const mon = new Date(r); mon.setDate(r.getDate() - (dow === 0 ? 6 : dow - 1));
+    const next = new Date(mon); next.setDate(mon.getDate() + 7);
+    return (Math.abs(+r - +mon) <= Math.abs(+r - +next)) ? mon : next;
+  }
+  if (unit === "month") {
+    const first = new Date(r.getFullYear(), r.getMonth(), 1);
+    const next = new Date(r.getFullYear(), r.getMonth() + 1, 1);
+    return (Math.abs(+r - +first) <= Math.abs(+r - +next)) ? first : next;
+  }
+  return r;
+}
+function snapUnitFor(e) {
+  if (e.metaKey || e.ctrlKey) return "month";
+  if (e.altKey) return "week";
+  return "day";
+}
+function xToTime(layout, x) {
+  const frac = (x - layout.chartLeft) / (layout.chartRight - layout.chartLeft);
+  return new Date(+layout.minDate + frac * (+layout.maxDate - +layout.minDate));
+}
+
+function modelTasks() {
+  const o = [];
+  for (const ws of model.workstreams) for (const t of ws.tasks) o.push(t);
+  return o;
+}
+function modelTaskByName(n) { return modelTasks().find(t => t.name === n) || null; }
+function startParent(t) {
+  if (typeof t.start === "string") return t.start;
+  if (Array.isArray(t.start) && t.start[0] === "after") return t.start[1];
+  return null;
+}
+function startLag(t) {
+  if (Array.isArray(t.start) && t.start[0] === "after") {
+    const dur = t.start[2] || ["days", 0];
+    if (dur[0] === "weeks") return dur[1] * 7;
+    if (dur[0] === "months") return dur[1] * 30;
+    return dur[1];
+  }
+  return 0;
+}
+function rootOf(t) {
+  let cur = t, seen = new Set();
+  while (true) {
+    const p = startParent(cur);
+    if (!p || seen.has(cur.name)) return cur;
+    seen.add(cur.name);
+    const pt = modelTaskByName(p);
+    if (!pt) return cur;
+    cur = pt;
+  }
+}
+function layoutTaskByName(layout, name) {
+  for (const ws of layout.workstreams) for (const t of ws.tasks) if (t.name === name) return t;
+  return null;
+}
+
+// \u2500\u2500\u2500 Drag state machine \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+let dragState = null;
+let dragJustHappened = false;
+let dragHighlight = null; // { primary, tasks:Set<name>, milestone:{wsIndex,msIndex} }
+let dragGuide = null;     // Date at the snapped drag edge → full-height alignment line
+let crosshair = { visible: false, userX: 0 }; // mouse-following vertical guide + date
+let chLine = null, chBg = null, chText = null; // live crosshair elements in the current SVG
+let clusterHL = null; // { name, x1, x2 } — lane + time window of the hovered activity
+function setClusterHL(name, x1, x2) {
+  const next = name ? { name, x1, x2 } : null;
+  const same = (!next && !clusterHL) ||
+    (next && clusterHL && clusterHL.name === next.name && clusterHL.x1 === next.x1 && clusterHL.x2 === next.x2);
+  if (same) return;
+  clusterHL = next;
+  renderHighlights();
+}
+
+function descendantsOf(name) {
+  const out = [], stack = [name];
+  while (stack.length) {
+    const n = stack.pop();
+    for (const x of modelTasks()) if (startParent(x) === n && !out.includes(x.name)) { out.push(x.name); stack.push(x.name); }
+  }
+  return out;
+}
+// The set of items that move together with the dragged one
+function movingSet(kind, id, shift) {
+  if (kind === "milestone") return { primary: null, tasks: new Set(), milestone: { wsIndex: id.wsIndex, msIndex: id.msIndex } };
+  const t = modelTaskByName(id.name);
+  if (!t) return { primary: id.name, tasks: new Set(), milestone: null };
+  let names;
+  if (kind === "task-body" && !shift) {
+    const root = rootOf(t);                          // translate \u2192 whole connected tree
+    names = new Set([root.name, ...descendantsOf(root.name)]);
+  } else {
+    names = new Set([t.name, ...descendantsOf(t.name)]); // lag / resize \u2192 task + its subtree
+  }
+  return { primary: id.name, tasks: names, milestone: null };
+}
+
+function screenPxPerDay() {
+  const ctm = lastSvg.getScreenCTM();
+  const totalDays = (+lastLayout.maxDate - +lastLayout.minDate) / DAY_MS;
+  const userPerDay = (lastLayout.chartRight - lastLayout.chartLeft) / totalDays;
+  return userPerDay * ctm.a;
+}
+
+function beginDrag(kind, id, e) {
+  if (e.button !== 0 || dragState) return;
+  e.stopPropagation(); // selection is suppressed on the body once a drag actually starts
+  let origDate;
+  if (kind === "milestone") {
+    const ml = lastLayout.workstreams[id.wsIndex].milestones.find(m => m.msIndex === id.msIndex);
+    origDate = ml ? ml.date : new Date();
+  } else {
+    const tl = layoutTaskByName(lastLayout, id.name);
+    if (!tl) return;
+    origDate = (kind === "task-right") ? tl.endDate : tl.startDate;
+  }
+  const resolved = {};
+  for (const ws of lastLayout.workstreams)
+    for (const tl of ws.tasks) resolved[tl.name] = { startDate: tl.startDate, endDate: tl.endDate };
+  dragState = {
+    kind, id, origDate, resolved,
+    grabClientX: e.clientX,
+    pxPerDay: screenPxPerDay(),
+    snapshot: JSON.parse(JSON.stringify(model)),
+    active: false
+  };
+  window.addEventListener("pointermove", onDragMove);
+  window.addEventListener("pointerup", onDragUp);
+}
+
+function onDragMove(e) {
+  if (!dragState) return;
+  const dxScreen = e.clientX - dragState.grabClientX;
+  if (!dragState.active) {
+    if (Math.abs(dxScreen) < 3) return; // distinguish click from drag
+    dragState.active = true;
+    document.body.style.cursor = (dragState.kind === "task-left" || dragState.kind === "task-right") ? "ew-resize" : "grabbing";
+    document.body.style.userSelect = "none";
+  }
+  const rawDays = dxScreen / dragState.pxPerDay;
+  const target = snapDate(new Date(+dragState.origDate + rawDays * DAY_MS), snapUnitFor(e));
+  const deltaDays = dayDiff(target, dragState.origDate);
+  model = JSON.parse(JSON.stringify(dragState.snapshot)); // reset, then apply absolute delta
+  applyDrag(dragState.kind, dragState.id, deltaDays, e.shiftKey);
+  dragHighlight = movingSet(dragState.kind, dragState.id, e.shiftKey);
+  dragGuide = target;
+  renderFromModel();
+  showDragTip(e, target);
+}
+
+function onDragUp() {
+  window.removeEventListener("pointermove", onDragMove);
+  window.removeEventListener("pointerup", onDragUp);
+  hideDragTip();
+  document.body.style.cursor = "";
+  document.body.style.userSelect = "";
+  const wasActive = dragState && dragState.active;
+  dragState = null;
+  dragHighlight = null; // clear before the final (committed) render
+  dragGuide = null;
+  if (wasActive) {
+    commitModel();
+    dragJustHappened = true;
+    setTimeout(() => { dragJustHappened = false; }, 300);
+  }
+}
+
+function applyDrag(kind, id, deltaDays, shift) {
+  if (deltaDays === 0) return;
+  if (kind === "milestone") {
+    const ms = model.workstreams[id.wsIndex].milestones[id.msIndex];
+    ms.date = fmtDate(new Date(+parseDate(ms.date) + deltaDays * DAY_MS));
+    return;
+  }
+  const t = modelTaskByName(id.name);
+  if (!t) return;
+  if (kind === "task-body") {
+    if (shift && startParent(t)) addLag(t, deltaDays);
+    else translateTree(t, deltaDays);
+  } else if (kind === "task-left") {
+    resizeStart(t, deltaDays);
+  } else if (kind === "task-right") {
+    resizeEnd(t, deltaDays);
+  }
+}
+
+function shiftDateSpec(spec, deltaDays) {
+  return ["date", fmtDate(new Date(+parseDate(spec[1]) + deltaDays * DAY_MS))];
+}
+function translateTree(t, deltaDays) {
+  // Shift every absolute date endpoint across the whole connected tree. Relative
+  // starts (chained/after) and duration ends follow automatically on resolve; an
+  // absolute ["date", …] end would otherwise stay pinned and stretch the bar.
+  const root = rootOf(t);
+  const names = new Set([root.name, ...descendantsOf(root.name)]);
+  for (const name of names) {
+    const task = modelTaskByName(name);
+    if (!task) continue;
+    if (Array.isArray(task.start) && task.start[0] === "date") task.start = shiftDateSpec(task.start, deltaDays);
+    if (Array.isArray(task.end) && task.end[0] === "date") task.end = shiftDateSpec(task.end, deltaDays);
+  }
+}
+function addLag(t, deltaDays) {
+  const p = startParent(t);
+  const newLag = startLag(t) + deltaDays;
+  t.start = newLag === 0 ? p : ["after", p, ["days", newLag]];
+}
+function setEndSpec(t, durDays, endDate) {
+  // Resizing is day-precise: keep an absolute date end as a date, otherwise store
+  // a duration — clean weeks only when it lands exactly on a week, else days.
+  durDays = Math.max(1, durDays);
+  if (Array.isArray(t.end) && t.end[0] === "date") t.end = ["date", fmtDate(endDate)];
+  else if (durDays % 7 === 0) t.end = ["weeks", durDays / 7];
+  else t.end = ["days", durDays];
+}
+function resizeEnd(t, deltaDays) {
+  const r = dragState.resolved[t.name];
+  const newEnd = new Date(+r.endDate + deltaDays * DAY_MS);
+  setEndSpec(t, Math.max(1, dayDiff(newEnd, r.startDate)), newEnd);
+}
+function resizeStart(t, deltaDays) {
+  const r = dragState.resolved[t.name];
+  let ns = new Date(+r.startDate + deltaDays * DAY_MS);
+  if (dayDiff(r.endDate, ns) < 1) ns = new Date(+r.endDate - DAY_MS); // keep \u22651 day
+  if (typeof t.start === "string" || (Array.isArray(t.start) && t.start[0] === "after")) {
+    const p = startParent(t), pe = dragState.resolved[p] && dragState.resolved[p].endDate;
+    if (pe) { const lag = dayDiff(ns, pe); t.start = lag === 0 ? p : ["after", p, ["days", lag]]; }
+    else t.start = ["date", fmtDate(ns)];
+  } else {
+    t.start = ["date", fmtDate(ns)];
+  }
+  setEndSpec(t, Math.max(1, dayDiff(r.endDate, ns)), r.endDate); // keep end fixed
+}
+
+// \u2500\u2500\u2500 Drag affordance tooltip \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+let dragTipEl = null;
+function showDragTip(e, date) {
+  if (!dragTipEl) {
+    dragTipEl = document.createElement("div");
+    dragTipEl.id = "drag-tip";
+    document.body.appendChild(dragTipEl);
+  }
+  dragTipEl.textContent = fmtShort(date);
+  dragTipEl.style.display = "block";
+  dragTipEl.style.left = (e.clientX + 14) + "px";
+  dragTipEl.style.top = (e.clientY + 14) + "px";
+}
+function hideDragTip() { if (dragTipEl) dragTipEl.style.display = "none"; }
+
+// ─── Capacity-lane hover → highlight the activities using that cluster now ──
+let hoverHL = null;        // { tasks:Set<name>, color }
+function capLaneHover(clName, color, clientX) {
+  if (dragState) return;
+  const ctm = lastSvg.getScreenCTM();
+  const userX = (clientX - ctm.e) / ctm.a;             // viewport → SVG user x
+  const time = xToTime(lastLayout, userX);
+  const tasks = new Set();
+  for (const ws of lastLayout.workstreams)
+    for (const t of ws.tasks)
+      if (t.cluster === clName && t.startDate <= time && time < t.endDate) tasks.add(t.name);
+  // only redraw the overlay if the set changed (avoids needless work while moving)
+  if (hoverHL && hoverHL.color === color && hoverHL.tasks.size === tasks.size &&
+      [...tasks].every(n => hoverHL.tasks.has(n))) return;
+  hoverHL = { tasks, color };
+  renderHighlights();
+}
+function clearCapHover() { if (hoverHL) { hoverHL = null; renderHighlights(); } }
+
+// \u2500\u2500\u2500 SVG interaction handles \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+function addTaskHandles(svg, t) {
+  const hitH = Math.max(t.barH, 14);
+  const yTop = t.y - hitH / 2;
+  const x1 = t.x1, x2 = Math.max(t.x2, t.x1 + 2), w = x2 - x1;
+  const id = { name: t.name, wsIndex: t.wsIndex, taskIndex: t.taskIndex, link: t.link, tooltip: t.tooltip };
+  const body = el("rect", { x: x1, y: yTop, width: w, height: hitH, fill: "transparent", cursor: "grab" });
+  attachItemEvents(body, t.tooltip, e => beginDrag("task-body", id, e), () => openTaskModal(t.wsIndex, t.taskIndex));
+  if (t.cluster) {
+    body.addEventListener("mouseenter", () => setClusterHL(t.cluster, t.x1, t.x2)); // highlight the pool/time it draws from
+    body.addEventListener("mouseleave", () => setClusterHL(null));
+  }
+  svg.appendChild(body);
+  if (w >= 14) {
+    for (const [side, hx] of [["task-left", x1 - 3], ["task-right", x2 - 4]]) {
+      const edge = el("rect", { x: hx, y: yTop, width: 7, height: hitH, fill: "transparent", cursor: "ew-resize" });
+      edge.addEventListener("pointerdown", e => beginDrag(side, id, e));
+      edge.addEventListener("dblclick", e => { e.preventDefault(); openTaskModal(t.wsIndex, t.taskIndex); });
+      svg.appendChild(edge);
+    }
+  }
+}
+function addMilestoneHandles(svg, m, hitW) {
+  const rect = el("rect", { x: m.x - 9, y: m.y - 10, width: Math.max(hitW, 18), height: 20, fill: "transparent", cursor: "grab" });
+  attachItemEvents(rect, m.tooltip, e => beginDrag("milestone", { wsIndex: m.wsIndex, msIndex: m.msIndex }, e),
+    () => openMilestoneModal(m.wsIndex, m.msIndex));
+  svg.appendChild(rect);
+}
+// Shared wiring: hover tooltip, pointerdown\u2192drag, dblclick\u2192modal
+function attachItemEvents(rect, tooltip, onDown, onDbl) {
+  rect.addEventListener("pointerdown", e => onDown(e));
+  rect.addEventListener("dblclick", e => { e.preventDefault(); onDbl(); });
+  if (tooltip) {
+    rect.addEventListener("mouseenter", e => showTooltip(tooltip, e));
+    rect.addEventListener("mousemove", e => { if (tooltipVisible) positionTooltip(e); });
+    rect.addEventListener("mouseleave", hideTooltip);
+  }
+}
+
+// \u2500\u2500\u2500 Modal editor \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+function esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+let modalEl = null;
+function closeModal() {
+  if (!modalEl) return;
+  modalEl.remove(); modalEl = null;
+  document.removeEventListener("keydown", modalKeydown, true);
+}
+function modalKeydown(e) {
+  if (e.key === "Escape") { e.preventDefault(); closeModal(); }
+  else if (e.key === "Enter" && e.target.tagName !== "TEXTAREA") { e.preventDefault(); modalEl._save(); }
+  else if (e.key === "Tab") {
+    const f = modalEl.querySelectorAll("input,select,textarea,button");
+    if (!f.length) return;
+    const first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  }
+}
+function openModalShell(title, bodyHtml, onSave) {
+  closeModal();
+  modalEl = document.createElement("div");
+  modalEl.id = "modal-overlay";
+  modalEl.innerHTML =
+    `<div id="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+       <div class="modal-title">${esc(title)}</div>
+       <div class="modal-body">${bodyHtml}</div>
+       <div class="modal-actions">
+         <button type="button" data-act="cancel">Cancel</button>
+         <button type="button" data-act="save">Save</button>
+       </div>
+     </div>`;
+  document.body.appendChild(modalEl);
+  modalEl._save = onSave;
+  modalEl.querySelector('[data-act="cancel"]').addEventListener("click", closeModal);
+  modalEl.querySelector('[data-act="save"]').addEventListener("click", onSave);
+  modalEl.addEventListener("pointerdown", e => { if (e.target === modalEl) closeModal(); });
+  document.addEventListener("keydown", modalKeydown, true);
+  const first = modalEl.querySelector("input,select,textarea");
+  if (first) first.focus();
+}
+function field(label, inner) { return `<label class="modal-field"><span>${esc(label)}</span>${inner}</label>`; }
+
+// Free chips on this task's cluster at its start (capacity minus what other
+// activities are using then) — the default allocation in the modal
+function remainingChips(wsIndex, taskIndex) {
+  let clone;
+  try { clone = JSON.parse(JSON.stringify(model)); validate(clone); resolveSpans(clone); }
+  catch (e) { return null; }
+  const t = clone.workstreams[wsIndex].tasks[taskIndex];
+  const cl = capCluster(clone, t.cluster);
+  if (!cl) return null;
+  const cap = capChipsAt(cl, t._start);
+  let used = 0;
+  for (const ws of clone.workstreams)
+    for (const o of ws.tasks) {
+      if (o === t || o.cluster !== t.cluster) continue;
+      if (o._start <= t._start && t._start < o._end) used += (o.chips != null ? o.chips : capChipsAt(cl, t._start));
+    }
+  return Math.max(0, cap - used);
+}
+
+function openTaskModal(wsIndex, taskIndex) {
+  const t = model.workstreams[wsIndex].tasks[taskIndex];
+  const oldName = t.name;
+  const cl = capCluster(model, t.cluster);
+  const maxChips = cl ? capMaxChips(cl) : "";
+  const remChips = remainingChips(wsIndex, taskIndex);
+  const chipsVal = t.chips != null ? t.chips : (remChips != null ? remChips : "");
+  const wsOpts = model.workstreams.map((w, i) => `<option value="${i}" ${i === wsIndex ? "selected" : ""}>${esc(w.name)}</option>`).join("");
+  const isAfter = typeof t.start === "string" || (Array.isArray(t.start) && t.start[0] === "after");
+  const startDateVal = (Array.isArray(t.start) && t.start[0] === "date") ? t.start[1] : "";
+  const afterName = startParent(t) || "";
+  const taskOpts = modelTasks().filter(x => x.name !== oldName).map(x => `<option ${x.name === afterName ? "selected" : ""}>${esc(x.name)}</option>`).join("");
+  const isEndDate = Array.isArray(t.end) && t.end[0] === "date";
+  const clusterOpts = ["", ...(model.capacity || []).map(c => c.name)]
+    .map(c => `<option ${c === (t.cluster || "") ? "selected" : ""}>${esc(c)}</option>`).join("");
+  const body =
+    field("Name", `<input id="m-name" type="text" value="${esc(t.name)}">`) +
+    field("Workstream", `<select id="m-ws">${wsOpts}</select>`) +
+    `<fieldset class="modal-group"><legend>Start</legend>
+       <label class="modal-radio"><input type="radio" name="m-startkind" id="m-sk-date" ${isAfter ? "" : "checked"}> On date
+         <input id="m-startdate" type="date" value="${esc(startDateVal)}"></label>
+       <label class="modal-radio"><input type="radio" name="m-startkind" id="m-sk-after" ${isAfter ? "checked" : ""}> After
+         <select id="m-after">${taskOpts}</select> + <input id="m-lag" type="number" value="${startLag(t)}" style="width:4em"> days lag</label>
+     </fieldset>` +
+    `<fieldset class="modal-group"><legend>End</legend>
+       <label class="modal-radio"><input type="radio" name="m-endkind" id="m-ek-dur" ${isEndDate ? "" : "checked"}>
+         <input id="m-durn" type="number" value="${isEndDate ? 4 : t.end[1]}" style="width:4em">
+         <select id="m-durunit">${["days", "weeks", "months"].map(u => `<option ${(!isEndDate && t.end[0] === u) ? "selected" : ""}>${u}</option>`).join("")}</select></label>
+       <label class="modal-radio"><input type="radio" name="m-endkind" id="m-ek-date" ${isEndDate ? "checked" : ""}> On date
+         <input id="m-enddate" type="date" value="${esc(isEndDate ? t.end[1] : "")}"></label>
+     </fieldset>` +
+    field("Significance", `<input id="m-sig" type="number" min="0" value="${esc(t.significance != null ? t.significance : "")}">`) +
+    field("Cluster", `<select id="m-cluster">${clusterOpts}</select>`) +
+    field("Chips", `<input id="m-chips" type="number" min="1" ${maxChips ? `max="${maxChips}"` : ""} value="${esc(chipsVal)}"> <span style="font-size:11px;color:#888">max ${maxChips || "?"}${remChips != null ? ` · ${remChips} free at start` : ""}</span>`) +
+    field("Link", `<input id="m-link" type="url" value="${esc(t.link || "")}">`) +
+    field("Tooltip (markdown)", `<textarea id="m-tip" rows="8">${esc(t.tooltip || "")}</textarea>`);
+  openModalShell("Edit activity", body, () => {
+    const g = id => modalEl.querySelector("#" + id);
+    const nt = { name: g("m-name").value.trim() || oldName };
+    if (g("m-sk-after").checked) {
+      const after = g("m-after").value, lag = +g("m-lag").value || 0;
+      nt.start = lag === 0 ? after : ["after", after, ["days", lag]];
+    } else nt.start = ["date", g("m-startdate").value];
+    if (g("m-ek-date").checked) nt.end = ["date", g("m-enddate").value];
+    else nt.end = [g("m-durunit").value, +g("m-durn").value || 1];
+    if (g("m-sig").value !== "") nt.significance = +g("m-sig").value;
+    if (g("m-cluster").value) nt.cluster = g("m-cluster").value;
+    if (g("m-chips").value !== "") nt.chips = +g("m-chips").value;
+    if (g("m-link").value.trim()) nt.link = g("m-link").value.trim();
+    if (g("m-tip").value) nt.tooltip = g("m-tip").value;
+    // rename \u2192 repoint any dependents
+    if (nt.name !== oldName)
+      for (const x of modelTasks()) {
+        if (x.start === oldName) x.start = nt.name;
+        else if (Array.isArray(x.start) && x.start[0] === "after" && x.start[1] === oldName) x.start[1] = nt.name;
+      }
+    const newWs = +g("m-ws").value;
+    if (newWs === wsIndex) {
+      model.workstreams[wsIndex].tasks[taskIndex] = nt; // replace in place (keep order)
+    } else {
+      model.workstreams[wsIndex].tasks.splice(taskIndex, 1);
+      model.workstreams[newWs].tasks.push(nt);
+    }
+    commitModel(); closeModal();
+  });
+}
+
+function openMilestoneModal(wsIndex, msIndex) {
+  const m = model.workstreams[wsIndex].milestones[msIndex];
+  const body =
+    field("Name", `<input id="m-name" type="text" value="${esc(m.name)}">`) +
+    field("Date", `<input id="m-date" type="date" value="${esc(m.date)}">`) +
+    field("Emoji", `<input id="m-emoji" type="text" value="${esc(m.emoji || "")}" style="width:4em">`) +
+    field("Marker line", `<input id="m-line" type="text" placeholder="#c0392b or empty" value="${esc(m.line || "")}">`) +
+    field("Tooltip (markdown)", `<textarea id="m-tip" rows="8">${esc(m.tooltip || "")}</textarea>`);
+  openModalShell("Edit milestone", body, () => {
+    const g = id => modalEl.querySelector("#" + id);
+    const nm = { name: g("m-name").value.trim() || m.name, date: g("m-date").value };
+    if (g("m-emoji").value.trim()) nm.emoji = g("m-emoji").value.trim();
+    if (g("m-line").value.trim()) nm.line = g("m-line").value.trim();
+    if (g("m-tip").value) nm.tooltip = g("m-tip").value;
+    model.workstreams[wsIndex].milestones[msIndex] = nm;
+    commitModel(); closeModal();
+  });
+}
+
+function setStatus(msg, isError) {
+  const el = document.getElementById("status-msg");
+  el.textContent = msg;
+  el.className = isError ? "error" : "";
+}
+
+// ─── CodeMirror Setup ────────────────────────────────────────────
+const cm = CodeMirror.fromTextArea(document.getElementById("editor"), {
+  mode: "application/json",
+  lineNumbers: true,
+  matchBrackets: true,
+  autoCloseBrackets: true,
+  gutters: ["CodeMirror-lint-markers"],
+  lint: true,
+  tabSize: 2,
+  indentWithTabs: false
+});
+
+const STORAGE_KEY = "tufte-gantt-json-marin2026";
+// Bump DATA_VERSION whenever DEFAULT_DATA changes, so a newer built-in plan
+// supersedes a stale saved copy. Your own edits still persist within a version.
+const DATA_VERSION = 2;
+// Precedence: shared #hash > saved localStorage (version-gated) > built-in default
+const hashState = location.hash.length > 1 ? decodeState(location.hash.slice(1)) : null;
+const savedVersion = +localStorage.getItem(STORAGE_KEY + "-ver") || 0;
+const saved = localStorage.getItem(STORAGE_KEY);
+let initialText;
+if (hashState) {
+  initialText = JSON.stringify(hashState.d, null, 2);
+  showTodayLine = hashState.today !== false;
+  compactMode = !!hashState.compact;
+} else {
+  initialText = (saved && savedVersion >= DATA_VERSION) ? saved : JSON.stringify(DEFAULT_DATA, null, 2);
+}
+localStorage.setItem(STORAGE_KEY + "-ver", DATA_VERSION);
+cm.setValue(initialText);
+
+let debounceTimer = null;
+cm.on("change", function () {
+  clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(function () {
+    if (programmaticChange) { programmaticChange = false; return; } // ignore our own writes
+    loadModelFromText(cm.getValue());
+  }, 300);
+});
+
+// ─── Editor Panel Toggle ─────────────────────────────────────────
+const panel = document.getElementById("editor-panel");
+
+function togglePanel() {
+  panel.classList.toggle("open");
+  if (panel.classList.contains("open")) {
+    setTimeout(function () { cm.refresh(); }, 260);
+  }
+  adjustChartPadding();
+}
+
+function closePanel() {
+  panel.classList.remove("open");
+  adjustChartPadding();
+}
+
+function adjustChartPadding() {
+  if (panel.classList.contains("open")) {
+    container.style.paddingBottom = panel.offsetHeight + "px";
+  } else {
+    container.style.paddingBottom = "0";
+  }
+}
+
+document.getElementById("close-btn").addEventListener("click", closePanel);
+
+const todayToggle = document.getElementById("toggle-today");
+todayToggle.checked = showTodayLine;
+todayToggle.addEventListener("change", function () {
+  showTodayLine = this.checked;
+  localStorage.setItem(TODAY_KEY, showTodayLine ? "1" : "0");
+  if (lastValidData) render(lastValidData);
+  updateUrl();
+});
+
+const compactToggle = document.getElementById("toggle-compact");
+compactToggle.checked = compactMode;
+document.body.classList.toggle("compact-mode", compactMode);
+compactToggle.addEventListener("change", function () {
+  compactMode = this.checked;
+  localStorage.setItem(COMPACT_KEY, compactMode ? "1" : "0");
+  document.body.classList.toggle("compact-mode", compactMode);
+  if (lastValidData) render(lastValidData);
+  updateUrl();
+});
+
+// Copy a shareable link (forces the hash up to date, then copies the URL)
+const copyLinkBtn = document.getElementById("copy-link-btn");
+copyLinkBtn.addEventListener("click", function () {
+  const url = location.origin + location.pathname + "#" + encodeState();
+  history.replaceState(null, "", url);
+  const flash = (msg) => { copyLinkBtn.textContent = msg; setTimeout(() => { copyLinkBtn.textContent = "Copy link"; }, 1500); };
+  if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => flash("Copied ✓"), () => flash("Copy failed"));
+  else flash("Press ⌘C");
+});
+
+// Mouse-following crosshair across the whole chart
+container.addEventListener("mousemove", function (e) { updateCrosshair(e.clientX); });
+container.addEventListener("mouseleave", hideCrosshair);
+
+document.addEventListener("keydown", function (e) {
+  if (e.ctrlKey && e.key === "\\") {
+    e.preventDefault();
+    togglePanel();
+  }
+});
+
+// ─── Panel Resizer ───────────────────────────────────────────────
+const resizer = document.getElementById("panel-resizer");
+let isResizing = false;
+
+resizer.addEventListener("mousedown", function (e) {
+  e.preventDefault();
+  isResizing = true;
+  document.body.style.cursor = "ns-resize";
+  document.body.style.userSelect = "none";
+});
+
+document.addEventListener("mousemove", function (e) {
+  if (!isResizing) return;
+  const newHeight = window.innerHeight - e.clientY;
+  const clamped = Math.max(120, Math.min(newHeight, window.innerHeight - 80));
+  panel.style.height = clamped + "px";
+  panel.style.transition = "none";
+  cm.refresh();
+  adjustChartPadding();
+});
+
+document.addEventListener("mouseup", function () {
+  if (isResizing) {
+    isResizing = false;
+    document.body.style.cursor = "";
+    document.body.style.userSelect = "";
+    panel.style.transition = "";
+    if (lastValidData) {
+      render(lastValidData);
+    }
+  }
+});
+
+// ─── Window Resize ───────────────────────────────────────────────
+let resizeTimer = null;
+window.addEventListener("resize", function () {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(function () {
+    if (lastValidData) render(lastValidData);
+    adjustChartPadding();
+  }, 200);
+});
+
+// ─── Initial Render ──────────────────────────────────────────────
+loadModelFromText(cm.getValue());
+if (!lastValidData) {
+  panel.classList.add("open");
+  setTimeout(function () { cm.refresh(); }, 260);
+  adjustChartPadding();
+}
+
+}
+
+(function __boot() {
+  if (window.CodeMirror && window.marked && window.LZString) __runGantt();
+  else setTimeout(__boot, 30);
+})();
+</script>
+</body>
+</html>
